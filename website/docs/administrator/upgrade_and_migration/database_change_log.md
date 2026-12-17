@@ -102,6 +102,12 @@ check still applies. Identity snapshots follow the sync log's retention. Retaine
 depend on live resources; existing user-deletion and rebuild operations that
 remove whole sync logs keep their behavior.
 
+Connector schema upgrades remain in `internal/dao/connector_identity_migration.go`.
+Startup checks for a missing revision column even when the numbered database
+version is current. `ragflow_server --migrate` applies the idempotent DAO step
+under the migration lock without replaying the baseline or advancing a version
+marker. Community builds create no enterprise identity table.
+
 ### Historical baseline execution order
 
 The baseline runs from [the legacy migration wrapper](https://github.com/infiniflow/ragflow/blob/main/internal/migration/legacy.go).
@@ -123,8 +129,17 @@ The baseline runs from [the legacy migration wrapper](https://github.com/infinif
 15. `migrateAgentSessionVersions` — restores live drafts for automatically pinned sessions, removes obsolete workflow storage, and records `v1.0.0.6`. Desktop SQLite runs this step after converging the schema.
 16. `migrateLegacyLicense` — decrypts each `license` row and deletes only V1 payloads, recording `v1.0.0.7` when a row was deleted and `v1.0.0.8` when every row is valid V2. This clears V1 license payloads that `DecodeLicenseV2` cannot parse while preserving valid V2 licenses; the admin creates a fresh V2 trial license on startup when the table is empty. A payload that cannot be classified leaves the whole step a no-op: no row is deleted and no version is recorded.
 17. `migrateSuperuserModelProviderScope` (enterprise only) — reads users with `is_superuser = 1` and clears `tenant_id` and `user_id` on their `tenant_model_provider` rows, then records `v1.0.0.9` in `mysql_migration.enterprise.superuser_provider.version`. Superusers configure providers through the admin API where providers are system scoped, so the tenant-scoped rows copied from legacy `tenant_llm` data are not reachable for them. The stage runs after the tenant model data migration and the `user_id` backfill in `migratePermissions`. If a system provider with the same `provider_name` already exists, the duplicate tenant-scoped row is removed and its `tenant_model_instance` / `tenant_model` references are repointed to the system row so the user-scoped unique index stays valid. The community build runs a no-op stub: providers there are always user-scoped.
+18. `MigrateConnectorIdentitySchema` — ensures `connector.config_revision` with zero as the initial value and preserves stored configuration and revision values. Its enterprise hook creates the document identity evidence table.
+
+18. `MigrateChatChannelConversations` — changes `conversation.source` from `normal` to `chat_channel` only for historical rows without a recorded creator whose `channel:<channelID>:<externalChatID>` name and SHA-256 conversation ID agree, with an existing channel and dialog in the same tenant. It preserves IDs, creators, timestamps, names, and history. Disabled channels and previous dialog bindings are included when the stored identity is provable; runtime authorization still checks the active binding.
 
 The baseline also ensures `user.last_login_tenant`, adds conversation-list indexes, ensures `ingestion_task.pipeline_log_id`, and seeds system settings.
+
+This channel-conversation repair is DAO-owned and has no numbered migration or version marker. The historical baseline repairs eligible raw-name chat rows. Already-initialized databases repair eligible chat and agent sessions on their next authorized channel message; startup does not scan conversations or require a migration solely for this repair. Only the `source` column changes, so existing conversation history is reused without recreating channels.
+
+Channel conversations created after the display-name change on October 22, 2026 and before source classification on November 18, 2026 cannot be identified by that bulk scan: their `(channel: <name>) <first query>` titles no longer contain the external chat ID. On the next authorized channel message, `RepairChatChannelConversation` uses the external chat ID and the currently bound target to identify the exact SHA-256 session. It repairs `conversation.source = normal` for chats and `api_4_conversation.source = agent` for agents only when the stored name has the historical channel display marker or the exact raw channel name. The channel must be active and its target must belong to the same tenant. Channel-use and target-run permission are checked before this DAO repair, and the source guard is checked again afterward. Recorded creators, other metadata, and history are preserved. Ordinary titles, removed display markers, incomplete markers, MD5-derived IDs, cross-tenant rows, and otherwise ambiguous sessions are not repaired.
+
+Agent channel sessions created between `2103235` (#22031) and `832db8a5de` (#22090) used only the first query as their title, without a channel marker. They cannot be distinguished safely from ordinary agent sessions by this repair and remain unchanged.
 
 The baseline also runs `SeedCanvasTemplates`. It seeds only workflow templates and removes stale `canvas_template` rows. Ingestion pipelines, including Outline, Summary, and Enriched, are served from the embedded built-in catalog rather than seeded into that table. Existing user-owned pipeline copies are unchanged.
 
@@ -151,6 +166,7 @@ The baseline also runs `SeedCanvasTemplates`. It seeds only workflow templates a
 | `v1.0.0.8` | Confirm remaining `license` rows use the current V2 format and preserve them | `licenseV2PreservedTargetVersion` |
 | `v1.0.0.9` (EE, `mysql_migration.enterprise.superuser_provider.version`) | Clear `tenant_id` and `user_id` on model providers belonging to superusers | `superuserModelProviderScopeTargetVersion` |
 | Unversioned | Preserve the precision of existing MySQL `datetime` columns during `AutoMigrate` | Stored column type checked on each run; no version marker |
+| Unversioned | Classify provable historical channel conversations as `chat_channel` | `MigrateChatChannelConversations` repairs raw-name chat rows during the historical baseline without advancing `database_version`; `RepairChatChannelConversation` repairs historical chat and agent sessions on authorized channel access |
 | `000001`          | Delete the historical `mysql_migration.database.version` setting                                             | Highest applied `database_version.id` is below `1` |
 | `000002` | Preserve identity snapshots in `sync_logs` and fill existing rows from surviving resources | Explicit migration runner |
 | `000004` | Normalize stored PDF `parser_config` setups (`parse_method` engine token + `layout_recognizer` instance) | Explicit migration runner |
@@ -160,6 +176,7 @@ The baseline also runs `SeedCanvasTemplates`. It seeds only workflow templates a
 | `000009` | Add nullable turn snapshots to chat messages | Explicit migration runner, column presence |
 | `000010` | Create turn and operation receipts with request and execution ownership indexes | Explicit migration runner, table and index presence |
 | `000011` | Add `sync_logs.fetch_retry_set`, the retry set a run hands to the next sync task | Explicit migration runner, column presence |
+| Unversioned | Fence connector publication, completion and pruning with `config_revision` | Historical DAO connector migration, column presence |
 | `000012` | Add the zero-copy source columns on `document`, `file`, `connector` and `connector2kb` | Explicit migration runner |
 | `000013` | Backfill `document.source_dir` from `document.source_locator` for mirrored documents | Explicit migration runner |
 | `000014` (EE, no-op in OSS) | Clear `tenant_id` on system-role `role_default_model` rows and convert composite `model@instance@provider#tenant` `model_id` values to `tenant_model.id` UUIDs; ambiguous or unresolved references are left untouched | Explicit migration runner |
