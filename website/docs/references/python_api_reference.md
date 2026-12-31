@@ -1004,7 +1004,7 @@ if matches:
 ### List chunks
 
 ```python
-Document.list_chunks(page: int = 1, page_size: int = 30, keywords: str = "", id: str = "") -> list[Chunk]
+Document.list_chunks(page: int = 1, page_size: int = 30, keywords: str = "", id: str = "", *, available: bool | None = None) -> list[Chunk]
 ```
 
 Lists chunks in the current document.
@@ -1026,6 +1026,10 @@ The keywords used to match chunk content. Defaults to `""`.
 ##### id: `string`
 
 The ID of the chunk to retrieve. Defaults to `""`.
+
+##### available: `bool | None`
+
+Pass `True` to list enabled chunks or `False` to list disabled chunks. Omit this filter to list both. Pagination applies to the filtered results.
 
 #### Returns
 
@@ -1872,7 +1876,7 @@ Agent.list_sessions(
     page_size: int = 30,
     orderby: str = "update_time",
     desc: bool = True,
-    id: str = None
+    id: str | None = None
 ) -> List[Session]
 ```
 
@@ -1899,9 +1903,9 @@ The field by which sessions should be sorted. Available options:
 
 Indicates whether the retrieved sessions should be sorted in descending order. Defaults to `True`.
 
-##### id: `string`
+##### id: `string` or `None`
 
-The ID of the agent session to retrieve. Defaults to `None`.
+The ID of the agent session to retrieve. Omit it or pass `None` for no ID filter.
 
 #### Returns
 
@@ -2482,8 +2486,8 @@ rag_object.delete_memory("your memory_id")
 
 ```python
 Memory.list_memory_messages(
-    agent_id: str | list[str]=None,
-    keywords: str=None,
+    agent_id: str | list[str] | None = None,
+    keywords: str | None = None,
     page: int=1,
     page_size: int=50
 ) -> dict
@@ -2493,13 +2497,13 @@ List the messages of a specified memory.
 
 #### Parameters
 
-##### agent_id: `string` or `list[str]`, *Optional*
+##### agent_id: `string`, `list[str]`, or `None`, *Optional*
 
-Filters messages by the ID of their source agent. Supports multiple values.
+Filters messages by the ID of their source agent. Supports multiple values. Omit it or pass `None` for no agent ID filter.
 
-##### keywords: `string`, *Optional*
+##### keywords: `string` or `None`, *Optional*
 
-Filters messages by their session ID. This field supports fuzzy search.
+Filters messages by their session ID. This field supports fuzzy search. Omit it or pass `None` for no keyword filter.
 
 ##### page: `int`, *Optional*
 
